@@ -1,0 +1,38 @@
+chat.js
+  s_81ba9c3ecd0d4b::t_25a21ce950673e 230,234-235,241
+  s_81ba9c3ecd0d4b::t_7c2b9e6b8f1af0 228-229,231-233,236-240
+  h_d923b42e3a3ad7 250,427,433,443,461,576,603,615,682,684,686-689,830
+  s_0e7b4125fa3b5a::t_586260b2d66fc6 312,324-326
+  s_0e7b4125fa3b5a::t_976d395db6a8bb 364-373,378
+  s_81ba9c3ecd0d4b::t_58d34f66153bc9 846
+  s_0e7b4125fa3b5a::t_b3300373a789b6 242-249,251,274-275,337-340,455-456,575,577,595-602,604,608-614,616,683,735-736,822,829,831
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1b051fae421c633e5f041ce221755c01104b4d4b",
+  "prompts": {},
+  "humans": {
+    "h_d923b42e3a3ad7": {
+      "author": "MinhuaHuang <huangminhua.cn@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_0e7b4125fa3b5a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d78e0f5-8524-4d8b-b82e-702beb4ca7fd",
+        "model": "GLM-5.3"
+      },
+      "human_author": "MinhuaHuang <huangminhua.cn@gmail.com>"
+    },
+    "s_81ba9c3ecd0d4b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "be6f1189-2b9d-451f-bf42-a68b4c674aa6",
+        "model": "GLM-5.3"
+      },
+      "human_author": "MinhuaHuang <huangminhua.cn@gmail.com>"
+    }
+  }
+}
