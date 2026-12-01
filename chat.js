@@ -225,7 +225,30 @@ async function submitTask(msg, sessionKey, run) {
 // /effort-<level> prefix on a prompt maps to the --effort flag
 const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
-function runClaudeStream(prompt, sessionKey, session, ctl, log, task = null, forced = false, model = null) {
+// token counts in the result footer: 1234 -> "1.23K", 1200000 -> "1.2M",
+// 3000000000 -> "3B"; trailing zeros trimmed, <1000 stays plain
+function fmtTokens(n) {
+  if (n >= 1e9) return fmtTokens.trim(n / 1e9) + "B";
+  if (n >= 1e6) return fmtTokens.trim(n / 1e6) + "M";
+  if (n >= 1e3) return fmtTokens.trim(n / 1e3) + "K";
+  return String(n);
+}
+fmtTokens.trim = (v) =>
+  v
+    .toFixed(2)
+    .replace(/(\.\d*?)0+$/, "$1")
+    .replace(/\.$/, "");
+
+function runClaudeStream(
+  prompt,
+  sessionKey,
+  session,
+  ctl,
+  log,
+  task = null,
+  forced = false,
+  model = null,
+) {
   log.log("claude prompt:", prompt);
   // parse before any session bookkeeping: an invalid level aborts the run
   // without touching session state; the rejected promise rides the caller's
@@ -248,7 +271,8 @@ function runClaudeStream(prompt, sessionKey, session, ctl, log, task = null, for
   // session is resolved once by the caller (processMessage) — the same
   // object flows into the prompt, the db mapping, and this run
   const seedNew = pendingSessions.get(sessionKey) === session;
-  if (seedNew) pendingSessions.delete(sessionKey); // consumed before spawn
+  if (seedNew)
+    pendingSessions.delete(sessionKey); // consumed before spawn
   // renew expiry before the run: a mid-run crash/restart must not let the
   // session lapse; the close-time persist below still lands the final renewal.
   // forced passes onlyExisting so a borrowed session is renewed only under
@@ -285,6 +309,7 @@ function runClaudeStream(prompt, sessionKey, session, ctl, log, task = null, for
     const stderrChunks = [];
     let buffer = "";
     let sawContent = false;
+    let sawEvent = false;
     let sawTextBlock = false;
     let resultStats = null;
     const handleLine = (line) => {
@@ -296,6 +321,9 @@ function runClaudeStream(prompt, sessionKey, session, ctl, log, task = null, for
       } catch {
         return;
       }
+      // claude is up: with stream-json it emits at least one event (hook /
+      // system / init) once started, before any transcript exists on disk
+      sawEvent = true;
       // final result event, kept raw for the caller to process
       if (evt.type === "result") {
         resultStats = evt;
@@ -306,7 +334,10 @@ function runClaudeStream(prompt, sessionKey, session, ctl, log, task = null, for
       const ev = evt.event;
       // a second text block (text → tool_use → text) would otherwise jam its
       // first char onto the previous block's last char — separate with \n
-      if (ev.type === "content_block_start" && ev.content_block?.type === "text") {
+      if (
+        ev.type === "content_block_start" &&
+        ev.content_block?.type === "text"
+      ) {
         if (sawTextBlock) ctl.text("\n");
         sawTextBlock = true;
       }
@@ -330,17 +361,21 @@ function runClaudeStream(prompt, sessionKey, session, ctl, log, task = null, for
     child.on("error", reject);
     child.on("close", (code) => {
       if (buffer.trim()) handleLine(buffer);
-      // CrossMark abort on a seeded-new session: the tree kill can land
-      // before claude ever wrote its transcript to disk — persisting the
-      // uuid would poison the next message's --resume with
-      // "No conversation found with session ID". drop it instead; an
-      // aborted resumed session (transcript already on disk) is unaffected
-      if (task?.cancelled && seedNew && code !== 0) {
+      // persist a seeded-new session only if claude actually started it:
+      // pre-startup deaths (spawn error, flag/config parse failure) leave no
+      // transcript on disk, and persisting the uuid would poison the next
+      // message's --resume with "No conversation found with session ID".
+      // sawEvent separates started from dead-on-arrival — API-level failures
+      // after startup DO write a resumable transcript and stay persisted; a
+      // CrossMark abort drops regardless (the kill can land before the
+      // transcript exists). resumed sessions (seedNew false) are unaffected:
+      // their transcript is on disk from the earlier run
+      if (seedNew && (!sawEvent || task?.cancelled)) {
         sessionStore[sessionKey] = (sessionStore[sessionKey] ?? []).filter(
           (e) => e.sessionId !== session.sessionId,
         );
         saveSessions();
-        log.log("dropped aborted unseeded session:", session.sessionId);
+        log.log("dropped unseeded session:", session.sessionId);
       } else {
         persistSession(sessionKey, session, forced);
       }
@@ -389,13 +424,13 @@ async function downloadMsgResourceToFile(msg, log) {
   return filePaths;
 }
 
-channel.on('cardAction', async (evt) => {
+channel.on("cardAction", async (evt) => {
   const log = createTaskLogger(`cardAction|${evt.messageId}`);
   log.log(evt);
   // a row already in chat_bot_msg_session means this card was submitted
   // before — refuse to run it twice
   if (getSessionIdByMsgId(evt.messageId)) {
-    return { toast: { type: 'warning', content: '重复提交' } };
+    return { toast: { type: "warning", content: "重复提交" } };
   }
   let cardMsg = await channel.fetchRawMessage(evt.messageId);
   let cardContent = cardMsg[0].body?.content;
@@ -405,7 +440,7 @@ channel.on('cardAction', async (evt) => {
     ? [...cardContent.matchAll(/<at id=(ou_[^>]*)><\/at>/g)].map((m) => m[1])
     : [];
   if (atIds.length && !atIds.includes(evt.operator.openId)) {
-    return { toast: { type: 'warning', content: '操作无效' } };
+    return { toast: { type: "warning", content: "操作无效" } };
   }
   let evtContent = `cardContent: ${cardContent}\ncardAction: ${JSON.stringify(evt.action)}`;
   // hand evtContent to claude on the clicking user's own session in this
@@ -417,15 +452,13 @@ channel.on('cardAction', async (evt) => {
     senderId: evt.operator.openId,
     content: evtContent,
   };
-  await submitTask(
-    msg,
-    sessionKey,
-    () => processMessage(msg, sessionKey, evtContent, [], Date.now(), log),
+  await submitTask(msg, sessionKey, () =>
+    processMessage(msg, sessionKey, evtContent, [], Date.now(), log),
   );
   // mark this card as submitted; session_id "-" is a placeholder — this row
   // only flags the cardAction as seen, it maps to no claude session
   recordChatBotMsgSession(evt.messageId, "-");
-  return { toast: { type: 'success', content: '已提交' } };
+  return { toast: { type: "success", content: "已提交" } };
 });
 
 channel.on("reaction", async (evt) => {
@@ -539,7 +572,9 @@ channel.on("message", async (msg) => {
   if (msg.replyToMessageId && !replySession) {
     let replyToMessage = await channel.fetchMessage(msg.replyToMessageId);
     log.log("replyToMessage:", replyToMessage);
-    resourceFilePaths.push(...(await downloadMsgResourceToFile(replyToMessage, log)));
+    resourceFilePaths.push(
+      ...(await downloadMsgResourceToFile(replyToMessage, log)),
+    );
     if (replyToMessage.rawContentType === "interactive") {
       let replyToRawMessage = await channel.fetchRawMessage(
         msg.replyToMessageId,
@@ -557,15 +592,28 @@ channel.on("message", async (msg) => {
 
   // queue non-empty (preserve FIFO), no free slot, or session busy -> queue
   // with an immediate notice; otherwise run right away
-  await submitTask(
-    msg,
-    sessionKey,
-    () =>
-      processMessage(msg, sessionKey, receivedMsgContent, resourceFilePaths, receivedAt, log, replySession),
+  await submitTask(msg, sessionKey, () =>
+    processMessage(
+      msg,
+      sessionKey,
+      receivedMsgContent,
+      resourceFilePaths,
+      receivedAt,
+      log,
+      replySession,
+    ),
   );
 });
 
-async function processMessage(msg, sessionKey, receivedMsgContent, resourceFilePaths, receivedAt, log, forcedSession = null) {
+async function processMessage(
+  msg,
+  sessionKey,
+  receivedMsgContent,
+  resourceFilePaths,
+  receivedAt,
+  log,
+  forcedSession = null,
+) {
   try {
     // the activeTasks entry registered by the message handler; null for
     // direct runClaudeStream callers (none today) — abort is simply inert
@@ -631,11 +679,14 @@ async function processMessage(msg, sessionKey, receivedMsgContent, resourceFileP
     let settled = null;
     const startClaude = () =>
       (settled ??= runClaudeStream(
-        receivedMsgContent +
-          (resourceFilePaths?.length > 0 ? "\n相关文件地址：" + resourceFilePaths: "") +
+        "**用户输入**\n" +
+          receivedMsgContent +
+          "\n\n**系统提示**" +
           (msg.chatPrompt ? `\n${msg.chatPrompt}` : "") +
-          "\n**禁止使用 subagent 子进程中处理逻辑，所有逻辑都在当前进程中完成**" +
-          `\n来自群聊(id:${msg.chatId})中的用户(id:${msg.senderId})，当前会话(id:${session.sessionId})`,
+          (resourceFilePaths?.length > 0
+            ? "\n相关文件地址：" + resourceFilePaths
+            : "") +
+          `\n> 来自群聊(id:${msg.chatId})中的用户(id:${msg.senderId})，当前会话(id:${session.sessionId})`,
         sessionKey,
         session,
         ctl,
@@ -681,7 +732,8 @@ async function processMessage(msg, sessionKey, receivedMsgContent, resourceFileP
               p.catch((e) => log.error("update failed:", e));
             // throttle window from config (per-card hot read); missing or
             // non-numeric lark_stream_throttle_ms falls back to 200ms
-            const throttleMs = Number(loadConfig().lark_stream_throttle_ms) || 200;
+            const throttleMs =
+              Number(loadConfig().lark_stream_throttle_ms) || 200;
             // throttle: at most one card update per throttleMs; content arriving
             // inside the window replaces the pending one and is sent when it
             // reopens. send() never awaits — handleLine stays fully synchronous
@@ -767,16 +819,16 @@ async function processMessage(msg, sessionKey, receivedMsgContent, resourceFileP
               // odd ``` count = claude is mid-code-block: the next card
               // reopens the fence so the rest of the code still renders
               // as code instead of leaking out into markdown
-              answer =
-                (answer.match(/```/g) ?? []).length % 2 ? "```\n" : "";
+              answer = (answer.match(/```/g) ?? []).length % 2 ? "```\n" : "";
               return;
             }
             if (result.ok) {
               const stats = result.stats;
               log.log(`claude result : ${JSON.stringify(stats)}`);
               if (stats) {
-                const [model, usage = {}] =
-                  Object.entries(stats.model_usage_since_last_result ?? {})[0] ?? ["unknown"];
+                const [model, usage = {}] = Object.entries(
+                  stats.model_usage_since_last_result ?? {},
+                )[0] ?? ["unknown"];
                 const inputTokens = usage.inputTokens ?? 0;
                 const cacheReadInputTokens = usage.cacheReadInputTokens ?? 0;
                 const durMs = Date.now() - receivedAt;
@@ -791,7 +843,7 @@ async function processMessage(msg, sessionKey, receivedMsgContent, resourceFileP
                     : "0%";
                 flush(
                   answer +
-                    `\n\n---\n\n\`${model}\` · 输入 ${inTotal}（缓存率 ${cachePct}）· 输出 ${usage.outputTokens ?? 0} · 耗时 ${dur}`,
+                    `\n\n---\n\n\`${model}\` · 输入 ${fmtTokens(inTotal)}（缓存率 ${cachePct}）· 输出 ${fmtTokens(usage.outputTokens ?? 0)} · 耗时 ${dur}`,
                 );
                 // stream_end_at (chat config, default on): a standalone
                 // @-mention of the asker after a normal finish only —
