@@ -87,7 +87,7 @@ larkpilot config set hookChatId <chatId>
 | `larkpilot.db` | 配置、消息-会话映射、hook 日志（sqlite，WAL） |
 | `larkpilot.log` | 运行日志（按天滚动，历史存为 `larkpilot.log.<date>`） |
 | `chats/` | 机器人对话启动 Claude 的工作目录，**自定义SKILL可安装在此目录下** |
-| `chat-session.json` | 已执行的 Claude 会话 ID（TTL 4 小时） |
+| `chat-session.json` | 已执行的 Claude 会话 ID |
 | `files/` | 消息资源下载目录 |
 | `ask-queue/` | ask 任务队列（json 任务文件 + 锁文件） |
 | `larkpilot.pid` | 守护进程 pid |

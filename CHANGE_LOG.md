@@ -1,5 +1,9 @@
 # Change Log
 
+## 1.0.6（2026-12-01）
+
+- 修复：新开会话上 `claude 调用失败`（spawn 失败、flag/配置解析错误等启动前死亡，transcript 未落盘）时不再持久化该 session ID，避免下一条消息 `--resume` 报 "No conversation found with session ID"；claude 已启动后的失败（如 API 报错）transcript 已落盘、仍可续聊，不受影响
+
 ## 1.0.5（2026-11-13）
 
 - 新增：流式卡片 loading banner —— 新配置 `lark_stream_loading_banner_img`（JSON：`{"default":"img_key","heavy":"img_key"}`），会话前 5 轮用 `default`、第 6 轮起用 `heavy`，卡片定稿（滚动换卡 / 执行结束）时移除（19a3544）
