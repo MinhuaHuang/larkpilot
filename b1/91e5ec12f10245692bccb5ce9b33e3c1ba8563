@@ -1,0 +1,33 @@
+CHANGE_LOG.md
+  h_d923b42e3a3ad7 3
+  s_0e7b4125fa3b5a::t_3ff4ccd94d183a 4-6
+package.json
+  h_d923b42e3a3ad7 3
+index.js
+  h_d923b42e3a3ad7 45
+README.md
+  h_d923b42e3a3ad7 90
+package-lock.json
+  h_d923b42e3a3ad7 3,9
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b191e5ec12f10245692bccb5ce9b33e3c1ba8563",
+  "prompts": {},
+  "humans": {
+    "h_d923b42e3a3ad7": {
+      "author": "MinhuaHuang <huangminhua.cn@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_0e7b4125fa3b5a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5d78e0f5-8524-4d8b-b82e-702beb4ca7fd",
+        "model": "GLM-5.3"
+      },
+      "human_author": "MinhuaHuang <huangminhua.cn@gmail.com>"
+    }
+  }
+}
